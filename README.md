@@ -1,5 +1,7 @@
 # servicePhilosophy
 
+Current source and planned customer-subdomain impact: [current-state summary](docs/current-state-summary.md).
+
 A small typed foundation for factory-aware repository-style components.
 
 | | |

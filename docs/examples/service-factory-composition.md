@@ -291,4 +291,4 @@ Libraries never import your application factory. The application composes them.
 - [servicePhilosophy README](https://github.com/SignalSafeSoftware/servicephilosophy)
 - [sqlPhilosophy repository guide](https://github.com/SignalSafeSoftware/sqlphilosophy/blob/main/docs/repository-guide.md)
 - [sqlPhilosophy + servicePhilosophy integration](https://github.com/SignalSafeSoftware/sqlphilosophy/blob/main/docs/integration/servicephilosophy.md)
-- [apiPhilosophy design document](../../../apiphilosophy/docs/DESIGN.md)
+- [apiPhilosophy design document](../../../docs/proposals/python-api-repositories.md)
