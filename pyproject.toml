@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=84.2.1,<85", "wheel>=0.46,<1"]
+requires = ["setuptools>=84.2.1,<85", "wheel>=0.46.2,<1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -31,7 +31,10 @@ dev = [
     "ruff>=0.15",
     "mypy>=1.11",
     "build>=1.6.1,<2",
+    "setuptools>=84.2.1,<85",
+    "wheel>=0.46.2,<1",
     "twine>=5",
+    "docutils>=0.23.1,<0.24",
     "bandit>=1.7",
 ]
 
@@ -49,10 +52,11 @@ servicephilosophy = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=servicephilosophy --cov-report=term-missing --cov-fail-under=100"
+addopts = "--cov=servicephilosophy --cov=scripts --cov=docs/examples --cov-report=term-missing --cov-fail-under=100"
 
 [tool.coverage.run]
-source = ["servicephilosophy"]
+source = ["servicephilosophy", "scripts", "docs/examples"]
+relative_files = true
 branch = true
 
 [tool.coverage.report]
@@ -60,6 +64,8 @@ fail_under = 100
 show_missing = true
 
 [tool.mypy]
+mypy_path = ["src", "."]
+explicit_package_bases = true
 python_version = "3.12"
 warn_unused_ignores = true
 strict = true

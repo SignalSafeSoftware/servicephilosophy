@@ -46,12 +46,12 @@ jobs:
             - name: Ruff
               if: matrix.python-version == '3.12'
               run: |
-                  .venv/bin/ruff check src tests
-                  .venv/bin/ruff format --check src tests
+                  .venv/bin/ruff check src tests scripts docs/examples
+                  .venv/bin/ruff format --check src tests scripts docs/examples
 
             - name: Mypy
               if: matrix.python-version == '3.12'
-              run: .venv/bin/mypy src --install-types --non-interactive
+              run: .venv/bin/mypy --strict src scripts docs/examples tests
 
             - name: Bandit
               if: matrix.python-version == '3.12'
@@ -93,19 +93,43 @@ jobs:
                   name: coverage
                   path: coverage.xml
 
+    dependency-audit:
+        timeout-minutes: 15
+        name: Locked dependency audit
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+            - name: Audit every locked registry version on all platforms
+              run: |
+                  python - <<'PYTHON'
+                  from pathlib import Path
+                  import tomllib
+                  lock = tomllib.loads(Path('uv.lock').read_text())
+                  requirements = []
+                  for package in lock['package']:
+                      if 'registry' not in package['source']:
+                          continue
+                      artifacts = [package.get('sdist'), *package.get('wheels', [])]
+                      hashes = sorted({artifact['hash'] for artifact in artifacts if artifact})
+                      if not hashes:
+                          raise SystemExit(f"No hashes for {package['name']}")
+                      requirements.append(f"{package['name']}=={package['version']} " + ' '.join(f'--hash={value}' for value in hashes))
+                  Path('audit-requirements.txt').write_text('\n'.join(requirements) + '\n')
+                  PYTHON
+                  uv tool run --no-build --from pip-audit==2.10.1 pip-audit --strict --require-hashes --no-deps --disable-pip -r audit-requirements.txt
+
     scan:
         timeout-minutes: 30
         name: Scan
-        needs: [tests]
-        # Fork PRs never run scan (no secrets on untrusted code). Same-repo PRs run only
-        # with the "scan" label. Push (including v* tags) and workflow_dispatch always scan.
-        if: |
-            (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-            (
-                github.event_name == 'workflow_dispatch' ||
-                github.event_name == 'push' ||
-                (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'scan'))
-            )
+        needs: [checks, tests, dependency-audit]
+        # Every trusted PR scans. Fork PRs receive no scanner credentials.
+        if: >-
+            !cancelled() &&
+            (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         runs-on: ubuntu-latest
         permissions:
             contents: read
@@ -113,6 +137,16 @@ jobs:
         env:
             SONAR_TOKEN: ${{ secrets.PACKAGES_SONAR_TOKEN }}
         steps:
+            - name: Require prerequisite checks
+              env:
+                  CHECKS_RESULT: ${{ needs.checks.result }}
+                  TESTS_RESULT: ${{ needs.tests.result }}
+                  AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+              run: |
+                  for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$AUDIT_RESULT"; do
+                      test "$result" = success || exit 1
+                  done
+
             - uses: actions/checkout@v7
               with:
                   fetch-depth: 0
@@ -140,6 +174,8 @@ jobs:
 
             - name: SonarCloud scan
               uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+              with:
+                  args: -Dsonar.qualitygate.wait=true
               env:
                   SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
 
@@ -159,9 +195,27 @@ jobs:
     smoke-package:
         timeout-minutes: 30
         name: Smoke package
-        needs: [checks, tests]
+        needs: [checks, tests, dependency-audit, scan]
+        if: ${{ !cancelled() }}
         runs-on: ubuntu-latest
         steps:
+            - name: Require prerequisite checks
+              env:
+                  CHECKS_RESULT: ${{ needs.checks.result }}
+                  TESTS_RESULT: ${{ needs.tests.result }}
+                  AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+                  SCAN_RESULT: ${{ needs.scan.result }}
+                  SCAN_REQUIRED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+              run: |
+                  for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$AUDIT_RESULT"; do
+                      test "$result" = success || exit 1
+                  done
+                  if [ "$SCAN_REQUIRED" = true ]; then
+                      test "$SCAN_RESULT" = success
+                  else
+                      test "$SCAN_RESULT" = skipped
+                  fi
+
             - uses: actions/checkout@v7
 
             - uses: actions/setup-python@v7
@@ -218,7 +272,7 @@ jobs:
                   uv venv --seed
                   uv export --extra dev --frozen --no-emit-project -o requirements-dev.txt
                   .venv/bin/python -m pip install --require-hashes --only-binary :all: --no-deps -r requirements-dev.txt
-                  .venv/bin/python -m build
+                  .venv/bin/python -m build --no-isolation
                   .venv/bin/twine check dist/*
 
             - name: Publish to PyPI

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import importlib
 import shutil
 import subprocess
 import sys
@@ -11,6 +10,7 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -38,7 +38,7 @@ def main() -> None:
     if dist_dir.exists():
         shutil.rmtree(dist_dir)
 
-    run([sys.executable, "-m", "build"])
+    run([sys.executable, "-m", "build", "--no-isolation"])
     wheels = sorted(dist_dir.glob("*.whl"))
     if not wheels:
         raise SystemExit("smoke_package: no wheel produced")
@@ -52,16 +52,9 @@ def main() -> None:
     try:
         run([sys.executable, "-m", "venv", str(venv_dir)])
         pip = venv_dir / "bin" / "pip"
-        run([str(pip), "install", str(wheel)])
+        run([str(pip), "install", "--no-deps", "--only-binary=:all:", str(wheel)])
 
-        for module in IMPORT_MODULES:
-            importlib.import_module(module)
-
-        for module, names in NAMED_IMPORTS:
-            mod = importlib.import_module(module)
-            for name in names:
-                if not hasattr(mod, name):
-                    raise SystemExit(f"smoke_package: missing {module}.{name}")
+        verify_installed_package(venv_dir / "bin" / "python")
 
         verify_py_typed(wheel)
 
@@ -69,6 +62,44 @@ def main() -> None:
     finally:
         shutil.rmtree(venv_dir, ignore_errors=True)
         shutil.rmtree(dist_dir, ignore_errors=True)
+
+
+def verify_installed_package(python: Path) -> None:
+    """Use the consumer interpreter in isolated mode, never the source interpreter."""
+    code = dedent(
+        f"""
+        import importlib
+        import importlib.metadata
+        from pathlib import Path
+        import sys
+
+        for name in {IMPORT_MODULES!r}:
+            module = importlib.import_module(name)
+            assert Path(module.__file__).is_relative_to(sys.prefix), module.__file__
+        for name, exports in {NAMED_IMPORTS!r}:
+            module = importlib.import_module(name)
+            for export in exports:
+                assert hasattr(module, export), (name, export)
+        import servicephilosophy
+        assert servicephilosophy.__version__ == importlib.metadata.version("servicephilosophy")
+        assert not importlib.metadata.requires("servicephilosophy") or all(
+            'extra ==' in value for value in importlib.metadata.requires("servicephilosophy")
+        )
+        factory = object()
+        service = servicephilosophy.ServiceRepository(factory)
+        assert service.factory is factory and service.maybe_factory is factory
+        assert service.has_factory
+        empty = servicephilosophy.ServiceRepository()
+        assert not empty.has_factory and empty.maybe_factory is None
+        try:
+            empty.factory
+        except servicephilosophy.FactoryRequiredError:
+            pass
+        else:
+            raise AssertionError("An unconfigured factory must fail")
+        """
+    )
+    run([str(python), "-I", "-c", code])
 
 
 def verify_sdist_contents(dist_dir: Path) -> None:
@@ -80,11 +111,7 @@ def verify_sdist_contents(dist_dir: Path) -> None:
         listing = archive.getnames()
 
     required_suffixes = ("README.md", "LICENSE", "py.typed")
-    missing = [
-        suffix
-        for suffix in required_suffixes
-        if not any(path.endswith(suffix) for path in listing)
-    ]
+    missing = [suffix for suffix in required_suffixes if not any(path.endswith(suffix) for path in listing)]
     if missing:
         raise SystemExit(f"smoke_package: sdist is missing required files: {missing}")
 

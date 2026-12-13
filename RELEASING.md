@@ -7,9 +7,9 @@ The current release is **0.1.3**, verified from actual PyPI wheel/sdist metadata
 ```sh
 uv sync --frozen --extra dev
 uv lock --check
-uv run ruff check src tests
-uv run ruff format --check src tests
-uv run mypy src --install-types --non-interactive
+uv run ruff check src tests scripts docs/examples
+uv run ruff format --check src tests scripts docs/examples
+uv run mypy --strict src scripts docs/examples tests
 uv run bandit -r src -q
 uv run pytest -q
 uv run python scripts/smoke_package.py
@@ -20,8 +20,10 @@ in a clean environment, and verifies public imports and `py.typed`. Inspect both
 archives for source/metadata ownership before approving their hashes.
 Run `docs/examples/factory_service.py`; runtime dependencies must remain empty.
 
-Build dependencies use setuptools `>=84.2.1,<85` and wheel `>=0.46,<1`.
-They are build tools, not runtime dependencies. The source version, built metadata,
+Build dependencies use setuptools `>=84.2.1,<85` and wheel `>=0.46.2,<1`.
+They are build tools, not runtime dependencies. The frozen development lock also
+records both build tools. Package smoke and CI build with `--no-isolation` after
+the frozen tool installation so the audited versions produce the artifacts. The source version, built metadata,
 imported version and approved tag must agree; do not select a tag from a dirty checkout.
 
 ## Coordinated unpublished dependencies
@@ -35,8 +37,9 @@ and verify the runtime payload matches the reviewed candidate before dependent p
 
 ## Existing workflow interfaces
 
-`.github/workflows/ci.yml` runs checks/tests on PRs. Same-repository PRs scan only
-with the `scan` label; forks receive no scanner secret. Pushes to `main`, `v*`
+`.github/workflows/ci.yml` runs checks/tests on PRs. Every same-repository PR scans
+and waits for the configured quality gate; forks receive no scanner secret.
+Pushes to `main`, `v*`
 tags and manual dispatch run scanning. Release requires successful checks, tests,
 scan and package smoke; a skipped/failed scan cannot publish.
 
