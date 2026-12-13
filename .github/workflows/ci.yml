@@ -86,6 +86,40 @@ jobs:
             - name: Pytest with coverage
               run: .venv/bin/python -m pytest -q --cov-report=xml
 
+            - name: Normalize coverage paths without changing hits
+              if: matrix.python-version == '3.12'
+              run: |
+                  python - <<'PYTHON'
+                  from pathlib import Path
+                  import xml.etree.ElementTree as ET
+
+                  root = Path.cwd().resolve()
+                  report = Path('coverage.xml')
+                  tree = ET.parse(report)
+                  document = tree.getroot()
+                  sources = document.find('sources')
+                  assert sources is not None
+                  bases = [root, root / 'src', root / 'scripts', root / 'docs/examples']
+                  classes = document.findall('.//class')
+                  assert classes
+                  before = [(item.tag, dict(item.attrib), item.text) for item in document.iter() if item.tag not in {'sources', 'source'}]
+                  for item in classes:
+                      candidates = {(base / item.attrib['filename']).resolve() for base in bases}
+                      candidates = {path for path in candidates if path.is_file() and path.is_relative_to(root)}
+                      assert len(candidates) == 1, (item.attrib['filename'], candidates)
+                      item.set('filename', candidates.pop().relative_to(root).as_posix())
+                  sources.clear()
+                  ET.SubElement(sources, 'source').text = '.'
+                  after = [(item.tag, dict(item.attrib), item.text) for item in document.iter() if item.tag not in {'sources', 'source'}]
+                  assert len(before) == len(after)
+                  for old, new in zip(before, after, strict=True):
+                      if old[0] == 'class':
+                          old[1].pop('filename')
+                          new[1].pop('filename')
+                      assert old == new
+                  tree.write(report, encoding='utf-8', xml_declaration=True)
+                  PYTHON
+
             - name: Upload coverage
               if: matrix.python-version == '3.12'
               uses: actions/upload-artifact@v7

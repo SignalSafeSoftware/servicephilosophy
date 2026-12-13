@@ -68,3 +68,13 @@ The Wheel build-tool floor is 0.46.2, fixing
 [CVE-2026-24049](https://github.com/pypa/wheel/security/advisories/GHSA-8rrh-rw8j-w5fx).
 Both build tools are recorded in the development lock and audited with its full
 graph; artifact checks use those frozen tools with build isolation disabled.
+
+## Setuptools Unicode exclusion advisory — 2026-12-13
+
+The fresh PR scan reports CVE-2026-145817 for the newly frozen build tool Setuptools 84.2.1 (Sonar Low; CVSS 5.7 Medium). The registry still has no fixed release. The owning [data exclusion review](https://github.com/pypa/setuptools/pull/5375) and [package discovery review](https://github.com/pypa/setuptools/pull/5398) concern NFC/NFD mismatches between exclusion patterns and names on disk.
+
+For this exact package, all 50 tracked input paths, 20 normal sdist paths and 10 normal wheel paths are ASCII and NFC. No `exclude-package-data` or package-discovery exclusion is configured; the manifest's `prune tests` pattern is ASCII. All five package source/typing members in the normal wheel match the checked-in source hashes. The required Unicode mismatch does not occur in these verified inputs or outputs. Setuptools is a frozen build tool, absent from the default consumer's runtime requirements; that scope alone is not the reason for the decision.
+
+Independent Simulator Core review executed the archive/source inventory and verified the actual packaging declarations. The user approved evidence-backed reviewed dispositions. The package-specific Safe proposal applies to this reviewed build only, and does not claim an upstream fix. Re-review for non-ASCII or untrusted build inputs, packaging/discovery/exclusion changes, artifact membership changes or a supported fixed release. The provider decision and final analysis are verified separately; a zero pip-audit result did not cover this advisory.
+
+The coverage producer also normalizes all six owned Python file paths to the repository root before upload. Verification preserves every line/branch hit and every non-path coverage attribute; Python 3.12–3.15 are declared explicitly to the analyzer.
