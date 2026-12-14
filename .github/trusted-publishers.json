@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "repository": "SignalSafeSoftware/servicephilosophy",
+  "observedAt": "2026-12-14T18:40:39.496Z",
+  "source": "authenticated-registry-management-ui",
+  "observer": "Codex review of authenticated maintainer UI",
+  "complete": true,
+  "publishers": [
+    {
+      "registry": "pypi",
+      "package": "servicephilosophy",
+      "owner": "SignalSafeSoftware",
+      "repository": "servicephilosophy",
+      "workflow": "ci.yml",
+      "environment": "pypi",
+      "permissions": [
+        "upload"
+      ],
+      "id": "9ee41de7-bbcf-4bfa-a840-b58e2241f88c",
+      "evidence": "https://pypi.org/manage/project/servicephilosophy/settings/publishing/\n\n            \nOpenID Connect publishers associated with servicephilosophy            \n            \n              \n                Publisher\n                Details\n                \n              \n            \n            \n  \n    GitHub\n    \n      \n          Repository: SignalSafeSoftware/servicephilosophy\n          \n          Workflow: ci.yml\n          \n          Environment name:\n            pypi\n      \n    \n    \n      Remove\n    \n  \n    \n            \n          "
+    }
+  ]
+}
