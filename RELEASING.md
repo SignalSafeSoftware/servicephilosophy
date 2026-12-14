@@ -20,6 +20,34 @@ in a clean environment, and verifies public imports and `py.typed`. Inspect both
 archives for source/metadata ownership before approving their hashes.
 Run `docs/examples/factory_service.py`; runtime dependencies must remain empty.
 
+### Complete package qualification
+
+CI covers Python 3.12, 3.13, 3.14 and 3.15. The package, smoke script, quality
+helpers and executable documentation example must retain 100% line and branch
+coverage. `scripts/quality.py coverage` normalizes the real Coverage.py file paths
+without changing hit counters; `scripts/quality.py audit` exports every locked
+registry version and artifact hash, including platform-specific dependencies.
+The independent full-lock advisory audit checks all severities.
+
+The required Scan job also runs the shared verifier's tests with its separately
+hash-pinned coverage tool and requires 100% coverage of that implementation. It
+indexes both owned Python sources and the verifier, then checks exact checkout
+revision/analysis identity, all active findings including Accepted, hotspots,
+overall/new dependency risks and raw uncovered line/condition counts. See
+[the shared completion policy](.codex/skills/sonar-code-audit/SKILL.md) and
+[`sonar-coverage.json`](sonar-coverage.json) for executable ownership and report
+inputs. No eligible authored file has a coverage exception.
+
+Complete package qualification requires every package check, audit, scan and
+artifact consumer check to succeed. Missing credentials, inaccessible evidence
+or a fork's deliberately skipped trusted scan cannot establish qualification.
+Existing fork tests remain available without exposing scanner credentials.
+An optional already-authorized `SONAR_READ_TOKEN` can supply read access;
+missing private metrics remain a verification failure. Tag scans additionally
+require the checked-out revision to equal the freshly fetched Git default-branch
+head before analysis, preventing an older tag from replacing main's evidence.
+This does not authorize release dispatch or tag creation.
+
 Build dependencies use setuptools `>=84.2.1,<85` and wheel `>=0.46.2,<1`.
 They are build tools, not runtime dependencies. The frozen development lock also
 records both build tools. Package smoke and CI build with `--no-isolation` after

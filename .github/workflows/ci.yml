@@ -24,7 +24,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                python-version: ["3.12", "3.13", "3.15"]
+                python-version: ["3.12", "3.13", "3.14", "3.15"]
         steps:
             - uses: actions/checkout@v7
 
@@ -64,7 +64,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                python-version: ["3.12", "3.13", "3.15"]
+                python-version: ["3.12", "3.13", "3.14", "3.15"]
         steps:
             - uses: actions/checkout@v7
 
@@ -89,36 +89,7 @@ jobs:
             - name: Normalize coverage paths without changing hits
               if: matrix.python-version == '3.12'
               run: |
-                  python - <<'PYTHON'
-                  from pathlib import Path
-                  import xml.etree.ElementTree as ET
-
-                  root = Path.cwd().resolve()
-                  report = Path('coverage.xml')
-                  tree = ET.parse(report)
-                  document = tree.getroot()
-                  sources = document.find('sources')
-                  assert sources is not None
-                  bases = [root, root / 'src', root / 'scripts', root / 'docs/examples']
-                  classes = document.findall('.//class')
-                  assert classes
-                  before = [(item.tag, dict(item.attrib), item.text) for item in document.iter() if item.tag not in {'sources', 'source'}]
-                  for item in classes:
-                      candidates = {(base / item.attrib['filename']).resolve() for base in bases}
-                      candidates = {path for path in candidates if path.is_file() and path.is_relative_to(root)}
-                      assert len(candidates) == 1, (item.attrib['filename'], candidates)
-                      item.set('filename', candidates.pop().relative_to(root).as_posix())
-                  sources.clear()
-                  ET.SubElement(sources, 'source').text = '.'
-                  after = [(item.tag, dict(item.attrib), item.text) for item in document.iter() if item.tag not in {'sources', 'source'}]
-                  assert len(before) == len(after)
-                  for old, new in zip(before, after, strict=True):
-                      if old[0] == 'class':
-                          old[1].pop('filename')
-                          new[1].pop('filename')
-                      assert old == new
-                  tree.write(report, encoding='utf-8', xml_declaration=True)
-                  PYTHON
+                  .venv/bin/python scripts/quality.py coverage
 
             - name: Upload coverage
               if: matrix.python-version == '3.12'
@@ -139,22 +110,9 @@ jobs:
             - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
             - name: Audit every locked registry version on all platforms
               run: |
-                  python - <<'PYTHON'
-                  from pathlib import Path
-                  import tomllib
-                  lock = tomllib.loads(Path('uv.lock').read_text())
-                  requirements = []
-                  for package in lock['package']:
-                      if 'registry' not in package['source']:
-                          continue
-                      artifacts = [package.get('sdist'), *package.get('wheels', [])]
-                      hashes = sorted({artifact['hash'] for artifact in artifacts if artifact})
-                      if not hashes:
-                          raise SystemExit(f"No hashes for {package['name']}")
-                      requirements.append(f"{package['name']}=={package['version']} " + ' '.join(f'--hash={value}' for value in hashes))
-                  Path('audit-requirements.txt').write_text('\n'.join(requirements) + '\n')
-                  PYTHON
+                  python scripts/quality.py audit
                   uv tool run --no-build --from pip-audit==2.10.1 pip-audit --strict --require-hashes --no-deps --disable-pip -r audit-requirements.txt
+                  uv tool run --no-build --from pip-audit==2.10.1 pip-audit --strict --require-hashes --no-deps --disable-pip -r .codex/skills/sonar-code-audit/requirements.txt
 
     scan:
         timeout-minutes: 30
@@ -167,7 +125,6 @@ jobs:
         runs-on: ubuntu-latest
         permissions:
             contents: read
-            pull-requests: write
         env:
             SONAR_TOKEN: ${{ secrets.PACKAGES_SONAR_TOKEN }}
         steps:
@@ -191,8 +148,40 @@ jobs:
                   name: coverage
                   path: .
 
-            - name: Verify coverage report
-              run: test -f coverage.xml
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+
+            - name: Verify shared policy with full branch coverage
+              env:
+                  COVERAGE_FILE: ${{ runner.temp }}/servicephilosophy-sonar-policy.coverage
+              run: |
+                  python3 -m venv "$RUNNER_TEMP/sonar-policy"
+                  "$RUNNER_TEMP/sonar-policy/bin/python" -m pip install --require-hashes -r .codex/skills/sonar-code-audit/requirements.txt
+                  "$RUNNER_TEMP/sonar-policy/bin/python" -m coverage run --rcfile=/dev/null --branch --source=.codex/skills/sonar-code-audit/scripts --omit='*/test_verify_sonar.py' -m unittest discover -s .codex/skills/sonar-code-audit/scripts -p test_verify_sonar.py
+                  "$RUNNER_TEMP/sonar-policy/bin/python" -m coverage report --rcfile=/dev/null --fail-under=100
+                  "$RUNNER_TEMP/sonar-policy/bin/python" -m coverage xml --rcfile=/dev/null -o coverage/sonar-policy.xml
+
+            - name: Verify coverage reports
+              run: |
+                  test -s coverage.xml
+                  test -s coverage/sonar-policy.xml
+
+            - name: Record the actual analyzed checkout
+              id: source
+              env:
+                  REF_TYPE: ${{ github.ref_type }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+              run: |
+                  revision=$(git rev-parse HEAD)
+                  if [ "$REF_TYPE" = tag ]; then
+                      git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+                      test "$revision" = "$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")" || {
+                          echo '::error::Tag analysis requires the current fetched default-branch revision.'
+                          exit 1
+                      }
+                  fi
+                  echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
             # Scan runs only on trusted refs (not fork PRs). When this job runs, the token
             # must be present — fail fast with a clear message instead of a null-token scan.
@@ -209,22 +198,42 @@ jobs:
             - name: SonarCloud scan
               uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
               with:
-                  args: -Dsonar.qualitygate.wait=true
+                  args: -Dsonar.qualitygate.wait=true -Dsonar.scm.revision=${{ steps.source.outputs.revision }}
               env:
                   SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
 
-            - name: Sonar PR comment
-              if: github.event_name == 'pull_request'
-              uses: actions/github-script@v9
+            - name: Enforce complete findings, dependencies and raw coverage
+              env:
+                  SONAR_TOKEN: ${{ secrets.PACKAGES_SONAR_TOKEN }}
+                  SONAR_READ_TOKEN: ${{ secrets.SONAR_READ_TOKEN }}
+                  SONAR_PR: ${{ github.event.pull_request.number }}
+                  SONAR_BRANCH: ${{ github.ref_name }}
+                  REF_TYPE: ${{ github.ref_type }}
+                  SONAR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+                  SOURCE_REVISION: ${{ steps.source.outputs.revision }}
+              run: |
+                  set -- --project SignalSafeSoftware_servicephilosophy --default-branch "$SONAR_DEFAULT_BRANCH" --revision "$SOURCE_REVISION"
+                  if [ -n "$SONAR_PR" ]; then
+                      set -- "$@" --pull-request "$SONAR_PR"
+                  else
+                      if [ "$REF_TYPE" = tag ]; then
+                          SONAR_BRANCH=$SONAR_DEFAULT_BRANCH
+                      fi
+                      set -- "$@" --branch "$SONAR_BRANCH"
+                  fi
+                  python3 .codex/skills/sonar-code-audit/scripts/verify_sonar.py "$@"
+
+            - name: Preserve complete verification evidence
+              if: always()
+              uses: actions/upload-artifact@v7
               with:
-                  script: |
-                      const body = `SonarCloud analysis for \`servicephilosophy\` (\`SignalSafeSoftware_servicephilosophy\`) completed with result \`${{ job.status }}\`.`;
-                      await github.rest.issues.createComment({
-                          owner: context.repo.owner,
-                          repo: context.repo.repo,
-                          issue_number: context.issue.number,
-                          body,
-                      });
+                  name: servicephilosophy-sonar-verification-${{ github.sha }}
+                  path: |
+                      sonar-verification.json
+                      .scannerwork/report-task.txt
+                      coverage.xml
+                      coverage/sonar-policy.xml
+                  if-no-files-found: warn
 
     smoke-package:
         timeout-minutes: 30
@@ -270,10 +279,32 @@ jobs:
             - name: Smoke-test wheel artifact
               run: .venv/bin/python scripts/smoke_package.py
 
+    qualification:
+        name: Complete package qualification
+        needs: [checks, tests, dependency-audit, scan, smoke-package]
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: Require every package completion check
+              env:
+                  CHECKS_RESULT: ${{ needs.checks.result }}
+                  TESTS_RESULT: ${{ needs.tests.result }}
+                  AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+                  SCAN_RESULT: ${{ needs.scan.result }}
+                  SMOKE_RESULT: ${{ needs.smoke-package.result }}
+              run: |
+                  for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$AUDIT_RESULT" "$SCAN_RESULT" "$SMOKE_RESULT"; do
+                      test "$result" = success || {
+                          echo '::error::Package qualification requires all checks and complete trusted Sonar analysis.'
+                          exit 1
+                      }
+                  done
+
     publish:
         timeout-minutes: 30
         name: Publish
-        needs: [checks, tests, scan, smoke-package]
+        needs: [checks, tests, scan, smoke-package, qualification]
         # Publish runs only from main dispatch or v* tags. Sonar must succeed — scan is
         # never skipped on those events, so a missing token or failed scan blocks release.
         if: |
@@ -284,7 +315,8 @@ jobs:
             needs.checks.result == 'success' &&
             needs.tests.result == 'success' &&
             needs.scan.result == 'success' &&
-            needs.smoke-package.result == 'success'
+            needs.smoke-package.result == 'success' &&
+            needs.qualification.result == 'success'
         runs-on: ubuntu-latest
         permissions:
             contents: read
