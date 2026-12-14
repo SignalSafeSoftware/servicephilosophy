@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import assert_type
+
 import pytest
 
 from servicephilosophy.exceptions import FactoryRequiredError
@@ -22,11 +24,15 @@ def test_service_repository_satisfies_protocol_with_factory() -> None:
     factory = DummyFactory()
     service = DummyService(factory=factory)
     repo: ServiceRepositoryProtocol[DummyFactory] = service
+    assert_type(repo.factory, DummyFactory)
+    assert_type(repo.maybe_factory, DummyFactory | None)
 
     assert repo.has_factory is True
     assert repo.maybe_factory is factory
     assert repo.factory is factory
     assert service.label() == "dummy"
+    broader_repo: ServiceRepositoryProtocol[RepositoryFactoryProtocol] = repo
+    assert_type(broader_repo.factory, RepositoryFactoryProtocol)
 
 
 def test_service_repository_satisfies_protocol_without_factory() -> None:
