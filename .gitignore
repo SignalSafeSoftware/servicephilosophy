@@ -13,3 +13,7 @@ build/
 *.egg-info/
 .eggs/
 .DS_Store
+coverage/
+sonar-verification.json
+audit-requirements.txt
+requirements-dev.txt

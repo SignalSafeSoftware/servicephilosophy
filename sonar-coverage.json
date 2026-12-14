@@ -1,0 +1,5 @@
+{
+  "reports": ["coverage.xml", "coverage/sonar-policy.xml"],
+  "nonExecutable": {},
+  "testHarnesses": {}
+}
