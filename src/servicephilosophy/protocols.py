@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol, TypeVar
-
-FactoryT = TypeVar("FactoryT", covariant=True)
+from typing import Protocol
 
 
-class ServiceRepositoryProtocol(Protocol[FactoryT]):
+class ServiceRepositoryProtocol[FactoryT](Protocol):
     """Structural typing surface for factory-aware repositories."""
 
     @property
